@@ -152,8 +152,8 @@ export function youTag(en, de) {
   if (!/\byou(r|rs|rself|rselves)?\b/i.test(en)) return null;
   const t = tokens(de);
   const lower = t.map(x => x.toLowerCase());
-  if (lower.some(x => ['du', 'dich', 'dir', 'dein', 'deine', 'deinen', 'deinem', 'deiner', 'deines'].includes(x))) return 'informal, one person';
-  if (/\byou (all|guys)\b/i.test(en) || lower.some(x => ['euch', 'euer', 'eure', 'euren', 'eurem', 'eurer', 'eures'].includes(x))) return 'informal, several people';
+  if (lower.some(x => ['du', 'dich', 'dir', 'dein', 'deine', 'deinen', 'deinem', 'deiner', 'deines', 'deins'].includes(x))) return 'informal, one person';
+  if (/\byou (all|guys)\b/i.test(en) || lower.some(x => ['euch', 'euer', 'eure', 'euren', 'eurem', 'eurer', 'eures', 'euers'].includes(x))) return 'informal, several people';
   if (t.slice(1).some(x => ['Sie', 'Ihnen', 'Ihr', 'Ihre', 'Ihren', 'Ihrem', 'Ihrer', 'Ihres'].includes(x)) || t[0] === 'Sie') return 'polite';
   if (lower.includes('ihr')) return 'informal, several people';
   return null;

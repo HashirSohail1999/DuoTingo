@@ -4,7 +4,7 @@ A German course in the style of Duolingo, built around the 4,000 most frequent G
 
 - **Hearts** (classic system): 5 hearts, lose one per mistake in a lesson, one refills every 5 hours, finish a practice session to earn one back.
 - **138 units**, one per grammar concept (see `research/german_grammar_syllabus.md`). Each unit also teaches its share of the frequency word list.
-- **A1 is fully written** (35 units with grammar tips, sentences, chats and reading). Later units currently have vocabulary lessons only — see *Adding content*.
+- **A1 and A2 are fully written** (68 units with grammar tips, sentences, chats and reading). B1–C1 units currently have vocabulary lessons only — see *Adding content*.
 - **Exercise types:** translate with word tiles, type a translation (both directions), match pairs, select the image, type the missing word, tap what you hear, type what you hear, pick the missing word you hear, read and respond, complete the chat, select the meaning, tap the word.
 - **Works on phone and PC**, installable as an app, works offline, and syncs progress through a free Supabase database.
 - **Fully keyboard-operable.** Shortcuts are listed in Settings.

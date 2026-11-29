@@ -1,2 +1,9 @@
-﻿*.apkg
+# Third-party / copyrighted material (kept locally, never committed)
+*.apkg
 research/sources/
+audio/
+data/
+
+# Tooling
+node_modules/
+e2e-shots/

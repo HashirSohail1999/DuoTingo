@@ -1,0 +1,13 @@
+{
+  "name": "DuoTingo",
+  "short_name": "DuoTingo",
+  "description": "Learn German vocabulary by frequency through grammar-focused lessons.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f8fa",
+  "theme_color": "#1f8f4e",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -13,7 +13,7 @@ const ids = new Set(SYLLABUS.map(s => s.id));
 
 test('content units exist in the syllabus', () => {
   for (const id of Object.keys(CONTENT)) assert.ok(ids.has(id), `unknown unit ${id}`);
-  for (const s of SYLLABUS.filter(s => ['A1', 'A2'].includes(s.level))) assert.ok(CONTENT[s.id], `${s.id} has no content`);
+  for (const s of SYLLABUS.filter(s => ['A1', 'A2', 'B1', 'B2'].includes(s.level))) assert.ok(CONTENT[s.id], `${s.id} has no content`);
 });
 
 for (const [id, unit] of Object.entries(CONTENT)) {

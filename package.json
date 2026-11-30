@@ -1,1 +1,14 @@
-{"type":"module","private":true,"name":"duotingo","scripts":{"extract":"node tools/extract-deck.mjs","test":"node --test tests/","serve":"node tools/serve.mjs"},"devDependencies":{"playwright-core":"^1.65.1"}}
+{
+  "type": "module",
+  "private": true,
+  "name": "duotingo",
+  "scripts": {
+    "extract": "node tools/extract-deck.mjs",
+    "test": "node --test tests/",
+    "serve": "node tools/serve.mjs",
+    "build": "node tools/build.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

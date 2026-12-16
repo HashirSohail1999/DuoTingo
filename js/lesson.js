@@ -3,6 +3,7 @@
 // Keyboard (shown in Settings → Keyboard shortcuts):
 //   Enter            check / continue (on a focused button: activates that button)
 //   1–9, 0           choose option or word tile N (not while typing)
+//   First letters    choose a word as soon as its prefix is unique
 //   Backspace        remove the last chosen word tile (not while typing)
 //   Ctrl+Space       replay audio (Ctrl+Shift+Space: slowly)
 //   Escape           close a hint, or quit the lesson
@@ -11,13 +12,13 @@ import { h, clear, announce, isActivatable, isTextEntry, modal } from './dom.js'
 import { check, tokens } from './text.js';
 import { EXERCISE_TITLES } from './exercises.js';
 import { playItem, playUrl, stopAudio, sounds } from './audio.js';
-import { heartsNow, loseHeart, gainHeart, recordMistake, clearMistake, addOverride, addXp, completeLesson } from './state.js';
+import { recordMistake, clearMistake, addOverride, addXp, completeLesson, MAX_HEARTS } from './state.js';
 
 const LISTENING = new Set(['hearTap', 'hearType', 'hearPick']);
 const GERMAN_CHARS = ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü'];
 
 /**
- * @param {object} app  { root, course, progress(), update(fn), prefs, savePrefs(), home(), startPractice() }
+ * @param {object} app  { root, course, progress(), update(fn), prefs, savePrefs(), home(), startLesson(unit, lessonIndex) }
  * @param {{kind: 'lesson'|'practice', unit?: object, lessonIndex?: number, exercises: object[]}} session
  */
 export function runSession(app, session) {
@@ -57,7 +58,7 @@ export function runSession(app, session) {
     progress.setAttribute('aria-valuenow', String(pct));
     progress.setAttribute('aria-valuetext', `${solved} of ${total} done`);
     if (isLesson) {
-      const { n } = heartsNow(app.progress());
+      const n = MAX_HEARTS - mistakes;
       heartsEl.textContent = '';
       heartsEl.append(h('span', { 'aria-hidden': 'true' }, '❤️ '), String(n));
       heartsEl.setAttribute('aria-label', `${n} heart${n === 1 ? '' : 's'} left`);
@@ -67,7 +68,7 @@ export function runSession(app, session) {
 
   // ----- keyboard -----
   function onKey(e) {
-    if (ended || document.querySelector('dialog[open]')) return;
+    if (ended || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape') {
       if (closeHint()) { e.preventDefault(); return; }
       e.preventDefault();
@@ -102,7 +103,7 @@ export function runSession(app, session) {
   async function confirmQuit() {
     const v = await modal({
       title: isLesson ? 'Quit this lesson?' : 'Stop practising?',
-      body: h('p', {}, isLesson ? 'Your progress in this lesson will be lost.' : 'You will not earn a heart for this session.'),
+      body: h('p', {}, isLesson ? 'Your progress in this lesson will be lost.' : 'You can start a new practice session from the course page.'),
       buttons: [{ label: 'Keep going', value: 'stay', primary: true }, { label: 'Quit', value: 'quit', danger: true }],
     });
     if (v === 'quit') { cleanup(); app.home(); }
@@ -162,7 +163,6 @@ export function runSession(app, session) {
       if (app.prefs.sounds) sounds.wrong();
       queue.push(ex); // try it again later in the session
       app.update(p => recordMistake(p, ex));
-      if (isLesson) app.update(p => loseHeart(p));
     }
     showFeedback(res);
     renderTop();
@@ -197,7 +197,6 @@ export function runSession(app, session) {
     const o = lastResult.override;
     app.update(p => addOverride(p, o.key, o.answer));
     app.update(p => clearMistake(p, ex.key));
-    if (isLesson) app.update(p => gainHeart(p));
     // Undo the wrong-answer bookkeeping.
     const qi = queue.lastIndexOf(ex);
     if (qi >= 0) queue.splice(qi, 1);
@@ -223,8 +222,8 @@ export function runSession(app, session) {
   }
 
   function next(skipCurrent = false) {
-    if (!skipCurrent && current && phase !== 'feedback') return;
-    if (isLesson && heartsNow(app.progress()).n <= 0) return outOfHearts();
+    if (ended || (!skipCurrent && current && phase !== 'feedback')) return;
+    if (isLesson && mistakes >= MAX_HEARTS) return outOfHearts();
     current = null;
     const ex = queue.shift();
     if (!ex) return finish();
@@ -236,22 +235,18 @@ export function runSession(app, session) {
     if (app.prefs.sounds) sounds.done();
     const perfect = mistakes === 0;
     const xp = 10 + (perfect ? 5 : 0);
-    app.update(p => addXp(p, xp));
-    let heartMsg = null;
-    if (isLesson) {
-      app.update(p => completeLesson(p, session.unit.id, session.lessonIndex));
-    } else {
-      const before = heartsNow(app.progress()).n;
-      app.update(p => gainHeart(p));
-      heartMsg = before < heartsNow(app.progress()).n ? 'You earned a heart! ❤️' : 'Your hearts are already full.';
-    }
+    const now = Date.now();
+    app.update(p => {
+      const earned = addXp(p, xp, now);
+      return isLesson ? completeLesson(earned, session.unit.id, session.lessonIndex, now) : earned;
+    });
     const main = h('main', { id: 'main', class: 'result', tabindex: '-1' },
       h('div', { class: 'result-badge', 'aria-hidden': 'true' }, perfect ? '🏆' : '🎉'),
       h('h1', {}, isLesson ? 'Lesson complete!' : 'Practice complete!'),
       h('ul', { class: 'result-stats' },
         h('li', {}, h('strong', {}, `+${xp} XP`), perfect ? ' (perfect bonus!)' : ''),
         h('li', {}, `${solved} exercises · ${mistakes} mistake${mistakes === 1 ? '' : 's'}`),
-        heartMsg ? h('li', {}, heartMsg) : null),
+        isLesson && !perfect ? h('li', {}, 'Your hearts are full again.') : null),
       h('button', { class: 'btn btn-primary btn-wide', type: 'button', onclick: () => app.home() }, 'Continue'));
     clear(app.root).append(main);
     main.querySelector('button').focus();
@@ -260,19 +255,16 @@ export function runSession(app, session) {
 
   function outOfHearts() {
     cleanup();
-    const { nextAt } = heartsNow(app.progress());
-    const wait = nextAt ? Math.max(0, nextAt - Date.now()) : 0;
     const main = h('main', { id: 'main', class: 'result', tabindex: '-1' },
       h('div', { class: 'result-badge', 'aria-hidden': 'true' }, '💔'),
       h('h1', {}, 'You ran out of hearts'),
-      h('p', {}, 'This lesson ended. Practise to earn a heart back, or wait for one to refill.'),
-      wait ? h('p', { class: 'muted' }, `Next heart in ${Math.ceil(wait / 60000)} min.`) : null,
+      h('p', {}, 'Your hearts are full again. You can retry the lesson now.'),
       h('div', { class: 'stack' },
-        h('button', { class: 'btn btn-primary btn-wide', type: 'button', onclick: () => app.startPractice() }, 'Practise to earn a heart'),
+        h('button', { class: 'btn btn-primary btn-wide', type: 'button', onclick: () => app.startLesson(session.unit, session.lessonIndex) }, 'Try again'),
         h('button', { class: 'btn btn-secondary btn-wide', type: 'button', onclick: () => app.home() }, 'Back to the course')));
     clear(app.root).append(main);
     main.querySelector('button').focus();
-    announce('You ran out of hearts.', true);
+    announce('You ran out of hearts. Your hearts are full again.', true);
   }
 
   next(true);
@@ -381,11 +373,11 @@ function optionGroup(name, labelText, options, renderOption) {
     el: fs,
     inputs,
     selected: () => inputs.findIndex(x => x.checked),
-    choose: i => {
+    choose: (i, focus = true) => {
       if (!inputs[i] || inputs[i].disabled) return false;
       inputs[i].checked = true;
       inputs[i].dispatchEvent(new Event('change', { bubbles: true }));
-      inputs[i].focus();
+      if (focus) inputs[i].focus();
       return true;
     },
     lock: (correct, chosen) => {
@@ -402,6 +394,106 @@ function optionGroup(name, labelText, options, renderOption) {
 function digitIndex(e) {
   if (!/^[0-9]$/.test(e.key)) return -1;
   return e.key === '0' ? 9 : Number(e.key) - 1;
+}
+
+function wordPrefix(text) {
+  return text.normalize('NFC').toLowerCase().replace(/[‘’]/g, "'");
+}
+
+function wordPicker(lang, choices, choose, changed, removeLast) {
+  const input = textField(lang, 'Type the start of a word', { multiline: false });
+  input.classList.remove('inline-input');
+  input.removeAttribute('aria-label');
+  const status = h('span', { class: 'word-picker-status muted', role: 'status' });
+  const el = h('div', { class: 'word-picker' },
+    h('label', {}, 'Type the start of a word', input), status);
+  const options = choices.map((choice, index) => ({
+    ...choice, index, prefix: wordPrefix(tokens(choice.text).join(' ')),
+  }));
+  const pending = () => input.value.trim().length > 0;
+  const matching = prefix => prefix ? options.filter(o => !o.control.disabled && o.prefix.startsWith(prefix)) : [];
+
+  function reset() {
+    input.value = '';
+    status.textContent = '';
+    for (const o of options) o.label.removeAttribute('data-prefix-match');
+  }
+
+  function select(option) {
+    reset();
+    choose(option.index);
+    announce(`Selected ${option.text}.`);
+  }
+
+  function update() {
+    const prefix = wordPrefix(input.value.trimStart());
+    const matches = matching(prefix);
+    const first = matches[0];
+    // Identical tiles are interchangeable. Consume one copy at a time.
+    if (first && matches.every(o => o.prefix === first.prefix)) {
+      select(first);
+      return;
+    }
+    for (const o of options) o.label.toggleAttribute('data-prefix-match', matches.includes(o));
+    if (!pending()) status.textContent = '';
+    else if (!first) status.textContent = 'No matching words.';
+    else if (matches.some(o => o.prefix === prefix.trimEnd())) {
+      status.textContent = 'Press Enter to select this word, or keep typing.';
+    } else status.textContent = 'Keep typing to narrow the matches.';
+    changed();
+  }
+
+  input.addEventListener('input', e => { if (!e.isComposing) update(); });
+  input.addEventListener('compositionend', update);
+  input.addEventListener('keydown', e => {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === 'Enter' && pending()) {
+      e.preventDefault();
+      const prefix = wordPrefix(input.value.trim());
+      const exact = matching(prefix).find(o => o.prefix === prefix);
+      if (exact) select(exact);
+    } else if (e.key === 'Backspace' && !input.value && removeLast?.()) {
+      e.preventDefault();
+    }
+  });
+
+  return {
+    el,
+    pending,
+    reset,
+    lock: () => { input.disabled = true; },
+    key(e) {
+      if (!/^\p{L}$/u.test(e.key)) return false;
+      insertAtCaret(input, e.key);
+      return true;
+    },
+  };
+}
+
+function wordOptions(label, options, ui) {
+  const group = optionGroup('word', label, options, o => h('span', { lang: 'de' }, o));
+  const picker = wordPicker('de', group.inputs.map((control, i) => ({
+    text: options[i], control, label: control.closest('label'),
+  })), i => group.choose(i, false), ui.changed);
+  function finishSelection() {
+    picker.reset();
+    ui.changed();
+  }
+  group.el.addEventListener('change', finishSelection);
+  group.el.addEventListener('click', e => {
+    if (picker.pending() && e.target.matches('input:checked')) finishSelection();
+  });
+  return {
+    el: group.el,
+    picker: picker.el,
+    selected: group.selected,
+    isReady: () => !picker.pending() && group.selected() >= 0,
+    key: e => {
+      const i = digitIndex(e);
+      return i >= 0 ? group.choose(i) : picker.key(e);
+    },
+    lock: correct => { picker.lock(); group.lock(correct, group.selected()); },
+  };
 }
 
 /** Common evaluate for text answers. */
@@ -488,22 +580,21 @@ const RENDERERS = {
   // 10 — hear the sentence, pick the missing word
   hearPick(ex, ui) {
     const audio = audioButtons(ex, ui.app);
-    const group = optionGroup('pick', 'Choose the missing word', ex.options, o => h('span', { lang: 'de' }, o));
-    group.el.addEventListener('change', ui.changed);
+    const group = wordOptions('Choose the missing word', ex.options, ui);
     const el = h('div', { class: 'ex' }, audio.el,
       h('p', { class: 'prompt', lang: 'de' }, ex.before, h('span', { class: 'gap', 'aria-label': 'blank' }, '_____'), ex.after),
-      group.el);
+      group.picker, group.el);
     return {
       el,
-      isReady: () => group.selected() >= 0,
+      isReady: group.isReady,
       autoplay: () => setTimeout(audio.play, 250),
       replay: slow => (slow ? audio.slow() : audio.play()),
-      key: e => { const i = digitIndex(e); return i >= 0 && group.choose(i); },
+      key: group.key,
       evaluate: () => {
         const chosen = group.selected();
         return { correct: chosen === ex.answer, solution: ex.before + ex.options[ex.answer] + ex.after, solutionLang: 'de', translation: ex.translation, _chosen: chosen };
       },
-      lock: () => group.lock(ex.answer, group.selected()),
+      lock: () => group.lock(ex.answer),
     };
   },
 
@@ -586,18 +677,17 @@ const RENDERERS = {
 
   // 15 — tap the word that means …
   point(ex, ui) {
-    const group = optionGroup('point', `Which word means “${ex.meaning}”?`, ex.tokens, t => h('span', { lang: 'de' }, t));
+    const group = wordOptions(`Which word means “${ex.meaning}”?`, ex.tokens, ui);
     group.el.classList.add('options-inline');
-    group.el.addEventListener('change', ui.changed);
     const el = h('div', { class: 'ex' },
       h('p', { class: 'question' }, 'Which word means ', h('strong', { lang: 'en' }, `“${ex.meaning}”`), '?'),
-      group.el);
+      group.picker, group.el);
     return {
       el,
-      isReady: () => group.selected() >= 0,
-      key: e => { const i = digitIndex(e); return i >= 0 && group.choose(i); },
+      isReady: group.isReady,
+      key: group.key,
       evaluate: () => ({ correct: group.selected() === ex.answer, solution: ex.tokens[ex.answer].replace(/[.,!?;:"„“”»«()–]/g, ''), solutionLang: 'de', translation: ex.translation || null }),
-      lock: () => group.lock(ex.answer, group.selected()),
+      lock: () => group.lock(ex.answer),
     };
   },
 
@@ -698,9 +788,15 @@ function tileExercise(ex, ui, { audio }) {
     bankRow.append(b);
   });
 
+  const picker = wordPicker(lang, ex.tiles.map(t => {
+    const button = bankBtns.get(t.id);
+    return { text: t.text, control: button, label: button };
+  }), i => place(ex.tiles[i].id), ui.changed, removeLast);
+
   function place(id) {
     const b = bankBtns.get(id);
     if (!b || b.classList.contains('used') || locked) return;
+    picker.reset();
     b.classList.add('used');
     b.disabled = true;
     placed.push(id);
@@ -711,6 +807,7 @@ function tileExercise(ex, ui, { audio }) {
     if (locked) return;
     const i = placed.indexOf(id);
     if (i < 0) return;
+    picker.reset();
     placed.splice(i, 1);
     const b = bankBtns.get(id);
     b.classList.remove('used');
@@ -718,32 +815,38 @@ function tileExercise(ex, ui, { audio }) {
     renderAnswer();
     ui.changed();
   }
+  function removeLast() {
+    if (!placed.length) return false;
+    unplace(placed[placed.length - 1]);
+    return true;
+  }
   function renderAnswer() {
     clear(answerRow);
     for (const id of placed) {
       const t = ex.tiles.find(x => x.id === id);
       answerRow.append(h('button', { class: 'tile tile-placed', type: 'button', lang, 'aria-label': `${t.text}, remove`, onclick: () => unplace(id) }, t.text));
     }
-    if (!placed.length) answerRow.append(h('span', { class: 'tile-empty muted' }, 'Tap the words below'));
+    if (!placed.length) answerRow.append(h('span', { class: 'tile-empty muted' }, 'Choose words from the bank'));
   }
   renderAnswer();
 
-  const tilesBox = h('div', { class: 'tiles-box' }, answerRow, bankRow);
+  const tilesBox = h('div', { class: 'tiles-box' }, answerRow, picker.el, bankRow);
   const toggle = h('button', { class: 'btn btn-ghost btn-small', type: 'button', 'aria-pressed': String(keyboardMode), onclick: () => setMode(!keyboardMode) });
   function setMode(kb) {
     keyboardMode = kb;
     ui.app.prefs.keyboardTiles = kb;
     ui.app.savePrefs();
+    picker.reset();
     tilesBox.hidden = kb;
     typedBox.hidden = !kb;
-    toggle.textContent = kb ? 'Use word tiles' : 'Use keyboard';
+    toggle.textContent = kb ? 'Use word tiles' : 'Type full answer';
     toggle.setAttribute('aria-pressed', String(kb));
     ui.changed();
     (kb ? input : toggle).focus();
   }
   tilesBox.hidden = keyboardMode;
   typedBox.hidden = !keyboardMode;
-  toggle.textContent = keyboardMode ? 'Use word tiles' : 'Use keyboard';
+  toggle.textContent = keyboardMode ? 'Use word tiles' : 'Type full answer';
 
   let locked = false;
   const audioCtl = audio ? audioButtons(ex, ui.app) : null;
@@ -758,21 +861,19 @@ function tileExercise(ex, ui, { audio }) {
 
   return {
     el,
-    isReady: () => answerText().trim().length > 0,
+    isReady: () => !picker.pending() && answerText().trim().length > 0,
     focusTarget: () => (keyboardMode ? input : null),
     autoplay: audioCtl ? () => setTimeout(audioCtl.play, 250) : null,
     replay: audioCtl ? slow => (slow ? audioCtl.slow() : audioCtl.play()) : null,
     key: e => {
       if (keyboardMode) return false;
-      if (e.key === 'Backspace') {
-        if (!placed.length) return false;
-        unplace(placed[placed.length - 1]);
+      if (e.key === 'Backspace') return removeLast();
+      const i = digitIndex(e);
+      if (i >= 0 && i < ex.tiles.length) {
+        place(ex.tiles[i].id);
         return true;
       }
-      const i = digitIndex(e);
-      if (i < 0 || i >= ex.tiles.length) return false;
-      place(ex.tiles[i].id);
-      return true;
+      return picker.key(e);
     },
     evaluate: () => {
       const r = evaluateText(answerText(), ex, ui, lang);
@@ -782,6 +883,7 @@ function tileExercise(ex, ui, { audio }) {
     lock: () => {
       locked = true;
       input.readOnly = true;
+      picker.lock();
       for (const b of answerRow.querySelectorAll('button')) b.disabled = true;
       for (const b of bankBtns.values()) b.disabled = true;
       toggle.disabled = true;

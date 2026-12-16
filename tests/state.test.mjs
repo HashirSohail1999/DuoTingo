@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  emptyProgress, heartsNow, loseHeart, gainHeart, merge, addXp, streak, completeLesson, lessonsDone,
+  emptyProgress, heartsNow, loseHeart, gainHeart, refillHearts, merge, addXp, streak, completeLesson, lessonsDone,
   recordMistake, clearMistake, addOverride, sameProgress, MAX_HEARTS, REFILL_MS, dayKey,
 } from '../js/state.js';
 
@@ -29,6 +29,14 @@ test('hearts never go below zero, gain caps at max', () => {
   let q = emptyProgress();
   q = gainHeart(q, T0);
   assert.equal(heartsNow(q, T0).n, MAX_HEARTS);
+});
+
+test('a full refill restores depleted hearts immediately and survives sync', () => {
+  let depleted = emptyProgress();
+  for (let i = 0; i < MAX_HEARTS; i++) depleted = loseHeart(depleted, T0 + i);
+  const refilled = refillHearts(depleted, T0 + MAX_HEARTS);
+  assert.deepEqual(heartsNow(merge(refilled, depleted), T0 + MAX_HEARTS), { n: MAX_HEARTS, nextAt: null });
+  assert.equal(heartsNow(depleted, T0 + MAX_HEARTS).n, 0);
 });
 
 test('losing a heart keeps the running refill clock', () => {

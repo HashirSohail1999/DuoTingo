@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { tokens } from '../js/text.js';
+import { check, tokens } from '../js/text.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const chrome = process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -23,16 +23,23 @@ const ok = (cond, msg) => { if (cond) console.log('  ✔', msg); else { failures
 
 const browser = await chromium.launch({ executablePath: chrome, headless: true });
 
-async function newPage({ voice = false, viewport = { width: 1280, height: 860 } } = {}) {
+async function newPage({ voice = false, savedHearts, viewport = { width: 1280, height: 860 } } = {}) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block' });
-  await ctx.addInitScript(withVoice => {
+  await ctx.route(`${BASE}config.js`, route => route.fulfill({ contentType: 'text/javascript',
+    body: 'export const SUPABASE_URL = ""; export const SUPABASE_ANON_KEY = "";',
+  }));
+  await ctx.addInitScript(({ voice, savedHearts }) => {
     window.__DUOTINGO_E2E = true;
-    if (withVoice) {
+    if (savedHearts !== undefined) {
+      const now = Date.now();
+      localStorage.setItem('duotingo.progress.v1', JSON.stringify({ hearts: { n: savedHearts, at: now, t: now } }));
+    }
+    if (voice) {
       const fake = { lang: 'de-DE', name: 'Fake German', default: true, localService: true, voiceURI: 'fake' };
       speechSynthesis.getVoices = () => [fake];
       speechSynthesis.speak = () => {};
     }
-  }, voice);
+  }, { voice, savedHearts });
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !/favicon|net::ERR/.test(m.text())) errors.push(`console: ${m.text()}`); });
@@ -45,6 +52,8 @@ const current = page => page.evaluate(() => window.__duotingoCurrent);
 const footState = page => page.getAttribute('.lesson-foot', 'data-state');
 const focusedText = page => page.evaluate(() => document.activeElement?.textContent?.trim());
 const press = (page, key) => page.keyboard.press(key);
+const heartsLeft = page => page.getAttribute('.hearts-pill', 'aria-label');
+const homeHearts = page => page.locator('.stats .stat').nth(2).textContent();
 
 /** Answer the current exercise using the keyboard. Returns the exercise. */
 async function answer(page, { wrong = false } = {}) {
@@ -52,13 +61,24 @@ async function answer(page, { wrong = false } = {}) {
   const digit = i => String((i + 1) % 10);
   switch (ex.type) {
     case 'bank': case 'hearTap': {
-      if (wrong) { await press(page, '1'); break; }
-      const used = new Set();
-      for (const t of tokens(ex.accepted[0])) {
-        const i = ex.tiles.findIndex((x, k) => x.text === t && !used.has(k));
-        used.add(i);
+      const indices = [];
+      if (wrong) {
+        const i = ex.tiles.findIndex(tile => !check(tile.text, ex.accepted, ex.answerLang).correct);
+        if (i < 0) throw new Error(`No wrong tile for ${ex.key}`);
+        indices.push(i);
+      } else {
+        for (const t of tokens(ex.accepted[0])) {
+          const i = ex.tiles.findIndex((x, k) => x.text === t && !indices.includes(k));
+          if (i < 0) throw new Error(`Missing tile ${t} for ${ex.key}`);
+          indices.push(i);
+        }
+      }
+      for (const i of indices) {
         if (i < 10) await press(page, digit(i));
-        else await page.locator('.tile-bank .tile').nth(i).click();
+        else {
+          await page.locator('.tile-bank .tile').nth(i).click();
+          await page.locator('.ex-title').focus();
+        }
       }
       break;
     }
@@ -86,6 +106,13 @@ async function answer(page, { wrong = false } = {}) {
   return ex;
 }
 
+async function skipMatching(page) {
+  while ((await current(page)).type === 'match') {
+    await answer(page);
+    await press(page, 'Enter');
+  }
+}
+
 /** Play until the result screen; returns the list of exercise types seen. */
 async function playToEnd(page, { wrongFirst = false } = {}) {
   const types = [];
@@ -107,15 +134,17 @@ async function playToEnd(page, { wrongFirst = false } = {}) {
 try {
   // ---------- 1. Home and a full lesson by keyboard ----------
   console.log('Home + lesson (desktop, no German voice)');
-  let page = await newPage();
+  let page = await newPage({ savedHearts: 2 });
+  ok((await homeHearts(page)).endsWith('5'), 'home shows five hearts with an older save');
   ok(await focusedText(page) === 'Start lesson', 'Start lesson button has focus on load');
   await page.screenshot({ path: join(shots, '01-home-desktop.png'), fullPage: false });
   await press(page, 'Enter');
   await page.waitForSelector('.lesson');
+  ok(await heartsLeft(page) === '5 hearts left', 'lesson starts with five hearts with an older save');
   await page.screenshot({ path: join(shots, '02-exercise-desktop.png') });
 
   // wrong answer on the first non-matching exercise: costs a heart, then gets repeated
-  while ((await current(page)).type === 'match') { await answer(page); await press(page, 'Enter'); await page.waitForTimeout(80); }
+  await skipMatching(page);
   const firstEx = await answer(page, { wrong: true });
   ok(await footState(page) === 'wrong', `wrong answer marked wrong (${firstEx.type})`);
   ok((await page.textContent('.hearts-pill')).includes('4'), 'heart lost (4 left)');
@@ -129,7 +158,7 @@ try {
   await press(page, 'Enter');
   await page.waitForSelector('.home');
   ok((await page.textContent('.unit:first-child .unit-status')).includes('1 of 4'), 'unit shows 1 of 4 lessons');
-  ok((await page.getAttribute('.stats .stat:nth-child(3)', 'title')).includes('Next heart'), 'heart refill timer shown');
+  ok((await homeHearts(page)).endsWith('5'), 'completing a lesson refills all hearts');
   console.log('  types:', [...new Set(types)].join(', '));
 
   // ---------- 2. "My answer was right" refunds the heart ----------
@@ -159,21 +188,42 @@ try {
 
   // ---------- 3. Escape → quit dialog ----------
   console.log('Quit with Escape');
+  await skipMatching(page);
+  await answer(page, { wrong: true });
+  ok(await heartsLeft(page) === '4 hearts left', 'one heart was spent before quitting');
   await press(page, 'Escape');
   await page.waitForSelector('dialog[open]');
   ok(await focusedText(page) === 'Keep going', 'dialog focuses the safe option');
   await press(page, 'Tab');
   await press(page, 'Enter');
   await page.waitForSelector('.home');
-  ok(true, 'returned home after quitting');
+  ok((await homeHearts(page)).endsWith('5'), 'home shows five hearts after quitting early');
 
-  // ---------- 4. Practice earns a heart ----------
+  // ---------- 4. Practice ----------
   console.log('Practice');
   await page.click('text=Start practice');
   await page.waitForSelector('.lesson');
   await playToEnd(page);
-  ok(await page.isVisible('text=You earned a heart'), 'practice earned a heart');
+  ok(await page.isVisible('text=Practice complete!'), 'practice completed');
   await press(page, 'Enter');
+  await page.waitForSelector('.home');
+  ok((await homeHearts(page)).endsWith('5'), 'home shows five hearts after practice');
+
+  console.log('Running out of hearts and retrying');
+  await page.getByRole('button', { name: 'Start lesson', exact: true }).click();
+  ok(await heartsLeft(page) === '5 hearts left', 'the next lesson starts with five hearts');
+  for (const remaining of [4, 3, 2, 1, 0]) {
+    await skipMatching(page);
+    await answer(page, { wrong: true });
+    const remainingLabel = `${remaining} heart${remaining === 1 ? '' : 's'} left`;
+    ok(await heartsLeft(page) === remainingLabel, `${remainingLabel} after a mistake`);
+    await press(page, 'Enter');
+  }
+  await page.getByRole('heading', { name: 'You ran out of hearts' }).waitFor();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  ok(await heartsLeft(page) === '5 hearts left', 'retry starts immediately with five hearts');
+  await page.getByRole('button', { name: 'Quit', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Quit' }).click();
   await page.waitForSelector('.home');
 
   // ---------- 5. Unlock all + a vocabulary unit ----------

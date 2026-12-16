@@ -62,7 +62,9 @@ export function savePrefs(prefs) {
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 }
 
-// ---------- hearts ----------
+// ---------- legacy heart records ----------
+
+// Current lessons track hearts per attempt. Keep the saved format compatible with older clients.
 
 /** Current hearts after time-based refills. Returns { n, nextAt } (nextAt = time of next heart, or null). */
 export function heartsNow(p, now = Date.now()) {
@@ -95,6 +97,10 @@ export function gainHeart(p, now = Date.now()) {
   const s = settleHearts(p, now);
   const n = Math.min(MAX_HEARTS, s.n + 1);
   return touch({ ...p, hearts: { n, at: n >= MAX_HEARTS ? now : s.at, t: now } }, now);
+}
+
+export function refillHearts(p, now = Date.now()) {
+  return touch({ ...p, hearts: { n: MAX_HEARTS, at: now, t: now } }, now);
 }
 
 // ---------- XP, streak, units ----------

@@ -2,7 +2,7 @@
 
 A German course in the style of Duolingo, built around the 4,000 most frequent German words and a grammar syllabus from A1 to C1.
 
-- **Hearts** (classic system): 5 hearts, lose one per mistake in a lesson, one refills every 5 hours, finish a practice session to earn one back.
+- **Hearts:** Every lesson starts with five hearts, and each mistake costs one. Your hearts are full on the course screen even if you quit a lesson early. Practice uses no hearts.
 - **138 units**, one per grammar concept (see `research/german_grammar_syllabus.md`). Each unit also teaches its share of the frequency word list.
 - **A1 and A2 are fully written** (68 units with grammar tips, sentences, chats and reading). B1–C1 units currently have vocabulary lessons only — see *Adding content*.
 - **Exercise types:** translate with word tiles, type a translation (both directions), match pairs, select the image, type the missing word, tap what you hear, type what you hear, pick the missing word you hear, read and respond, complete the chat, select the meaning, tap the word.

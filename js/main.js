@@ -1,13 +1,13 @@
 // App shell: loading, home screen (course path), settings, sign-in, practice.
 
-import { h, clear, announce, modal, renderTip, formatDuration } from './dom.js';
+import { h, clear, announce, modal, renderTip } from './dom.js';
 import { buildCourse } from './course.js';
 import { buildLesson, buildSample } from './exercises.js';
 import { runSession } from './lesson.js';
 import { loadVoices, ttsAvailable } from './audio.js';
 import { createSync, syncConfigured } from './sync.js';
 import {
-  loadProgress, saveProgress, loadPrefs, savePrefs, heartsNow, totalXp, xpToday, streak,
+  loadProgress, saveProgress, loadPrefs, savePrefs, totalXp, xpToday, streak,
   lessonsDone, isUnitComplete, isUnitUnlocked, currentUnit, setUnlockAll, emptyProgress, MAX_HEARTS,
 } from './state.js';
 
@@ -16,7 +16,7 @@ let course = null;
 let progress = loadProgress();
 const prefs = loadPrefs();
 let syncStatus = { state: syncConfigured ? 'idle' : 'off', detail: '' };
-let heartTimer = null;
+let statsTimer = null;
 
 const sync = createSync({
   get: () => progress,
@@ -37,7 +37,7 @@ const app = {
   savePrefs: () => savePrefs(prefs),
   listeningOn: () => prefs.listening && Date.now() > (prefs.listenPausedUntil || 0),
   home: () => showHome(),
-  startPractice: () => startPractice(),
+  startLesson,
 };
 
 // ---------------- boot ----------------
@@ -70,7 +70,7 @@ let homeRefs = null;
 
 function showHome() {
   document.title = 'DuoTingo';
-  clearInterval(heartTimer);
+  clearInterval(statsTimer);
   const cur = currentUnit(progress, course);
 
   const statsEl = h('div', { class: 'stats' });
@@ -98,7 +98,7 @@ function showHome() {
 
   const practiceCard = h('section', { class: 'card practice-card', 'aria-labelledby': 'practice-h' },
     h('h2', { id: 'practice-h' }, 'Practice'),
-    h('p', { class: 'muted' }, 'Review your mistakes and earlier units. No hearts lost — finish to earn one back.'),
+    h('p', { class: 'muted' }, 'Review your mistakes and earlier units without spending hearts.'),
     h('button', { class: 'btn btn-secondary', type: 'button', onclick: startPractice }, 'Start practice'));
 
   const levels = course.levels.map(l => renderLevel(l));
@@ -112,7 +112,7 @@ function showHome() {
   homeRefs = { statsEl, syncBadge };
   refreshHomeStats();
   renderSyncBadge();
-  heartTimer = setInterval(refreshHomeStats, 30000);
+  statsTimer = setInterval(refreshHomeStats, 30000);
 
   const startBtn = continueCard.querySelector('button');
   (startBtn || main).focus();
@@ -166,16 +166,13 @@ function unitListKeys(e) {
 
 function refreshHomeStats() {
   if (!homeRefs || !homeRefs.statsEl.isConnected) return;
-  const { n, nextAt } = heartsNow(progress);
   const s = streak(progress);
   const xp = totalXp(progress);
   const today = xpToday(progress);
-  const heartTitle = n >= MAX_HEARTS ? 'Hearts full' : `Next heart in ${formatDuration(nextAt - Date.now())}`;
   clear(homeRefs.statsEl).append(
     h('span', { class: 'stat', title: `${s}-day streak` }, h('span', { 'aria-hidden': 'true' }, '🔥 '), h('span', { class: 'sr-only' }, 'Streak: '), `${s}`, h('span', { class: 'sr-only' }, ' days')),
     h('span', { class: 'stat', title: `${today} XP today` }, h('span', { 'aria-hidden': 'true' }, '⚡ '), h('span', { class: 'sr-only' }, 'Total XP: '), `${xp}`),
-    h('span', { class: 'stat', title: heartTitle }, h('span', { 'aria-hidden': 'true' }, '❤️ '), h('span', { class: 'sr-only' }, 'Hearts: '), `${n}`,
-      n < MAX_HEARTS ? h('span', { class: 'stat-sub' }, ` · ${formatDuration(nextAt - Date.now())}`) : null));
+    h('span', { class: 'stat', title: 'Hearts full' }, h('span', { 'aria-hidden': 'true' }, '❤️ '), h('span', { class: 'sr-only' }, 'Hearts: '), String(MAX_HEARTS)));
 }
 
 const SYNC_LABELS = {
@@ -216,17 +213,7 @@ function sessionOpts(seedBase) {
   };
 }
 
-async function startLesson(unit, lessonIndex) {
-  if (heartsNow(progress).n <= 0) {
-    const { nextAt } = heartsNow(progress);
-    const v = await modal({
-      title: 'No hearts left',
-      body: h('p', {}, `Practise to earn a heart, or wait ${formatDuration(nextAt - Date.now())} for the next one.`),
-      buttons: [{ label: 'Practise', value: 'practice', primary: true }, { label: 'Not now', value: 'no' }],
-    });
-    if (v === 'practice') startPractice();
-    return;
-  }
+function startLesson(unit, lessonIndex) {
   const idx = Math.min(lessonIndex, unit.lessons - 1);
   const exercises = buildLesson(course, unit, idx, sessionOpts(`${unit.id}:${idx}`));
   if (!exercises.length) { announce('This lesson has no exercises yet.'); return; }
@@ -258,7 +245,7 @@ function startPractice() {
 // ---------------- settings ----------------
 
 function showSettings() {
-  clearInterval(heartTimer);
+  clearInterval(statsTimer);
   document.title = 'Settings — DuoTingo';
   const toggle = (label, checked, onchange, desc) => {
     const id = 'set-' + Math.random().toString(36).slice(2);
@@ -284,6 +271,7 @@ function showSettings() {
   const shortcuts = [
     ['Enter', 'Check answer / continue'],
     ['1 – 9, 0', 'Choose an option or word tile'],
+    ['First letters', 'Select a word when its beginning is unique'],
     ['Backspace', 'Remove the last word tile'],
     ['Ctrl + Space', 'Replay audio (add Shift for slow)'],
     ['Escape', 'Close a hint, or quit the lesson'],
@@ -322,7 +310,7 @@ function showSettings() {
 // ---------------- login ----------------
 
 function showLogin() {
-  clearInterval(heartTimer);
+  clearInterval(statsTimer);
   document.title = 'Sign in — DuoTingo';
   const err = h('p', { class: 'error', role: 'alert' });
   const email = h('input', { type: 'email', id: 'login-email', autocomplete: 'username', required: true });
